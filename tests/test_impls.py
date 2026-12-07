@@ -1,4 +1,5 @@
 import collections
+import pickle
 import subprocess
 import sys
 import sysconfig
@@ -1214,6 +1215,19 @@ class TestTTLCachePolicy(mixins.SweepIntervalMixin):
         with pytest.raises(ValueError):
             c = self.create_cache(10, global_ttl=-1)
 
+    def test_global_ttl_too_large_never_expires(self):
+        # used to panic, which aborts the process in release builds
+        for ttl in (float("inf"), 1e20, timedelta.max):
+            c = self.create_cache(10, global_ttl=ttl)
+            c["k"] = "v"
+            assert c.get_with_expire("k")[1] > 1e9
+
+            c = pickle.loads(pickle.dumps(c))
+            assert c["k"] == "v"
+
+        c = self.create_cache(10, global_ttl=float("inf"))
+        assert c.global_ttl == float("inf")
+
     def test_iterator_len_skips_expired_item_behind_a_live_one(self):
         cache = self.create_cache(global_ttl=1)
 
@@ -1814,6 +1828,16 @@ class TestVTTLCachePolicy(mixins.SweepIntervalMixin):
         c.insert("k", "v", ttl=timedelta(milliseconds=100))
         time.sleep(0.15)
         assert "k" not in c
+
+    def test_ttl_too_large_never_expires(self):
+        # used to panic, which aborts the process in release builds
+        c = self.create_cache()
+        for ttl in (float("inf"), 1e20, timedelta.max):
+            c.insert("k", "v", ttl=ttl)
+            assert c.get_with_expire("k")[1] > 1e9
+
+        c = pickle.loads(pickle.dumps(c))
+        assert c["k"] == "v"
 
     def test_ttl_as_datetime(self):
         c = self.create_cache()

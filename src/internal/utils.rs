@@ -259,9 +259,7 @@ impl TimeToLiveArgument {
     #[inline(always)]
     pub fn into_expires_at(self) -> pyo3::PyResult<ExpiresAt> {
         match self {
-            Self::Float(secs) => Ok(ExpiresAt::Duration(std::time::Duration::from_secs_f64(
-                secs.max(0.0),
-            ))),
+            Self::Float(secs) => Ok(ExpiresAt::Duration(ttl_from_secs(secs))),
             Self::Timedelta(delta) => Ok(ExpiresAt::from(delta)),
             Self::DatetimeUtc(until) => Ok(ExpiresAt::from(until)),
             Self::DatetimeNaive(until) => Ok(ExpiresAt::from(until)),
@@ -271,7 +269,7 @@ impl TimeToLiveArgument {
     #[inline(always)]
     pub fn into_duration(self) -> pyo3::PyResult<std::time::Duration> {
         match self {
-            Self::Float(secs) => Ok(std::time::Duration::from_secs_f64(secs.max(0.0))),
+            Self::Float(secs) => Ok(ttl_from_secs(secs)),
             Self::Timedelta(delta) => Ok(delta.to_std().unwrap_or(std::time::Duration::ZERO)),
             Self::DatetimeUtc(_) | Self::DatetimeNaive(_) => Err(new_py_error!(
                 PyTypeError,
@@ -279,6 +277,21 @@ impl TimeToLiveArgument {
             )),
         }
     }
+}
+
+/// Converts seconds to a ttl. `inf`, like any other value too large for
+/// `Duration`, becomes `Duration::MAX` and never expires.
+#[inline(always)]
+pub fn ttl_from_secs(secs: f64) -> std::time::Duration {
+    std::time::Duration::try_from_secs_f64(secs.max(0.0)).unwrap_or(std::time::Duration::MAX)
+}
+
+/// The latest expiry: the last second of the year 9999, where Python's
+/// `datetime` ends. A later one may not fit into `SystemTime` on Windows or
+/// into `chrono` when a pickled cache is loaded.
+#[inline(always)]
+fn never_expires() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(253_402_300_799)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -332,7 +345,10 @@ impl From<ExpiresAt> for std::time::SystemTime {
     #[inline]
     fn from(value: ExpiresAt) -> Self {
         match value {
-            ExpiresAt::Duration(dur) => std::time::SystemTime::now() + dur,
+            ExpiresAt::Duration(dur) => match std::time::SystemTime::now().checked_add(dur) {
+                Some(at) if at < never_expires() => at,
+                _ => never_expires(),
+            },
             ExpiresAt::Instant(until) => until.into(),
         }
     }

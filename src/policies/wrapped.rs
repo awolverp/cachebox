@@ -110,12 +110,62 @@ fn iterates_without_python(obj: &alias::BoundObject) -> bool {
     }
 }
 
+/// How many handles a loop under the lock collects in [`Evicted`] before it
+/// releases the lock to drop them.
+const EVICTED_LIMIT: usize = 64;
+
+/// Handles taken out of the cache while its lock is held.
+///
+/// Dropping a value runs its `__del__`, which may use the same cache and then
+/// waits for the lock forever, so drop this after the lock is released.
+#[must_use = "drop it after releasing the lock"]
+pub struct Evicted<H> {
+    first: Option<H>,
+    // Boxed, so the usual case of one handle pays for one pointer only
+    rest: Option<Box<Vec<H>>>,
+}
+
+impl<H> Evicted<H> {
+    fn new() -> Self {
+        Self {
+            first: None,
+            rest: None,
+        }
+    }
+
+    fn push(&mut self, handle: H) {
+        // Without `getsizeof`, an insert evicts one handle at most
+        if self.first.is_none() {
+            self.first = Some(handle);
+        } else {
+            self.rest.get_or_insert_default().push(handle);
+        }
+    }
+
+    /// Whether a loop that keeps the lock should release it to drop the handles.
+    #[inline(always)]
+    fn is_full(&self) -> bool {
+        self.rest
+            .as_ref()
+            .is_some_and(|rest| rest.len() >= EVICTED_LIMIT)
+    }
+
+    /// Drops the handles, keeping the allocation. Call it with the lock released.
+    fn clear(&mut self) {
+        self.first = None;
+        if let Some(rest) = &mut self.rest {
+            rest.clear();
+        }
+    }
+}
+
 #[inline(always)]
 fn insert_inner<P: PolicyExt>(
     lock: &mut parking_lot::MutexGuard<'_, P>,
     shared: &P::Shared,
     py: pyo3::Python<'_>,
     handle: P::Handle,
+    evicted: &mut Evicted<P::Handle>,
 ) -> pyo3::PyResult<Option<P::Handle>> {
     let handle_size = handle.size();
 
@@ -131,7 +181,7 @@ fn insert_inner<P: PolicyExt>(
         PolicyEntry::Vacant(mut vacant) => {
             // Evict if need
             while vacant.would_exceed(handle_size) {
-                vacant.evict()?;
+                evicted.push(vacant.evict()?);
             }
 
             vacant.insert(handle);
@@ -142,11 +192,27 @@ fn insert_inner<P: PolicyExt>(
     if result.is_some() {
         // For the `PolicyEntry::Occupied` case, evict after replacement
         while lock.current_size() > shared.maxsize() {
-            lock.evict(shared)?;
+            evicted.push(lock.evict(shared)?);
         }
     }
 
     Ok(result)
+}
+
+/// [`insert_inner`] for callers that do not need the replaced handle: it goes to
+/// `evicted` too, so it is not dropped under the lock either.
+#[inline(always)]
+fn insert_discarding<P: PolicyExt>(
+    lock: &mut parking_lot::MutexGuard<'_, P>,
+    shared: &P::Shared,
+    py: pyo3::Python<'_>,
+    handle: P::Handle,
+    evicted: &mut Evicted<P::Handle>,
+) -> pyo3::PyResult<()> {
+    if let Some(old) = insert_inner(lock, shared, py, handle, evicted)? {
+        evicted.push(old);
+    }
+    Ok(())
 }
 
 // Duplicate methods across all policies
@@ -174,27 +240,34 @@ impl<P: PolicyExt> Wrapped<P> {
     /// Inserts a [`Handle`](PolicyExt::Handle) into the cache, evicting entries as needed
     /// to stay within the size budget before inserting.
     ///
-    /// - If the key was already present, the old handle is replaced and returned as `Some`.
-    /// - If the key was absent, the handle is inserted and `None` is returned.
-    #[inline]
+    /// Returns the evicted handles and the replaced one, see [`Evicted`].
+    #[inline(always)]
     pub fn insert_no_lock(
         &self,
         policy: &mut parking_lot::MutexGuard<'_, P>,
         py: pyo3::Python<'_>,
         handle: P::Handle,
-    ) -> pyo3::PyResult<Option<P::Handle>> {
-        insert_inner(policy, &self.shared, py, handle)
+    ) -> pyo3::PyResult<Evicted<P::Handle>> {
+        let mut evicted = Evicted::new();
+        insert_discarding(policy, &self.shared, py, handle, &mut evicted)?;
+        Ok(evicted)
     }
 
-    /// See [Self::insert_no_lock]
-    #[inline]
+    /// Inserts a [`Handle`](PolicyExt::Handle) into the cache, evicting entries as needed
+    /// to stay within the size budget before inserting.
+    ///
+    /// - If the key was already present, the old handle is replaced and returned as `Some`.
+    /// - If the key was absent, the handle is inserted and `None` is returned.
+    #[inline(always)]
     pub fn insert(
         &self,
         py: pyo3::Python<'_>,
         handle: P::Handle,
     ) -> pyo3::PyResult<Option<P::Handle>> {
+        // Declared before the lock, so it is dropped after the lock
+        let mut evicted = Evicted::new();
         let mut lock = self.policy(py);
-        self.insert_no_lock(&mut lock, py, handle)
+        insert_inner(&mut lock, &self.shared, py, handle, &mut evicted)
     }
 
     /// Removes the entry for `key` from the cache, returning its [`Handle`](PolicyExt::Handle)
@@ -253,6 +326,7 @@ impl<P: PolicyExt> Wrapped<P> {
             pyo3::ffi::PyObject_TypeCheck(iterable.as_ptr(), crate::typeref::STD_DICT_TYPE) == 1
         } {
             let dict = unsafe { iterable.cast_unchecked::<pyo3::types::PyDict>() };
+            let mut evicted = Evicted::new();
             let mut lock = self.policy(py);
 
             for pair in dict.items() {
@@ -261,20 +335,45 @@ impl<P: PolicyExt> Wrapped<P> {
                         .unwrap_unchecked()
                 };
 
-                insert_inner(&mut lock, &self.shared, py, transform(key, value)?)?;
+                insert_discarding(
+                    &mut lock,
+                    &self.shared,
+                    py,
+                    transform(key, value)?,
+                    &mut evicted,
+                )?;
+
+                if evicted.is_full() {
+                    drop(lock);
+                    evicted.clear();
+                    lock = self.policy(py);
+                }
             }
 
             return Ok(());
         }
 
         if iterates_without_python(&iterable) {
+            let mut evicted = Evicted::new();
             let mut lock = self.policy(py);
 
             for pair in iterable.try_iter()? {
                 let pair = pair?;
                 let (key, value) = pair.extract::<(alias::PyObject, alias::PyObject)>()?;
 
-                insert_inner(&mut lock, &self.shared, py, transform(key, value)?)?;
+                insert_discarding(
+                    &mut lock,
+                    &self.shared,
+                    py,
+                    transform(key, value)?,
+                    &mut evicted,
+                )?;
+
+                if evicted.is_full() {
+                    drop(lock);
+                    evicted.clear();
+                    lock = self.policy(py);
+                }
             }
 
             return Ok(());
@@ -320,9 +419,20 @@ impl<P: PolicyExt> Wrapped<P> {
         // Declared before the lock, so after an error the handles not inserted
         // are dropped (and their finalizers run) once the lock is released.
         let mut pending = handles.drain(..);
+        let mut evicted = Evicted::new();
         let mut lock = self.policy(py);
 
-        pending.try_for_each(|handle| insert_inner(&mut lock, &self.shared, py, handle).map(drop))
+        for handle in pending.by_ref() {
+            insert_discarding(&mut lock, &self.shared, py, handle, &mut evicted)?;
+
+            if evicted.is_full() {
+                drop(lock);
+                evicted.clear();
+                lock = self.policy(py);
+            }
+        }
+
+        Ok(())
     }
 
     /// Calls the `evict()` `n` times and returns count of removed items.

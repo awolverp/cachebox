@@ -381,7 +381,8 @@ impl PyLFUCache {
             default_object.clone_ref(py),
             1,
         )?;
-        inner.insert_no_lock(&mut policy, py, handle)?;
+        let _evicted = inner.insert_no_lock(&mut policy, py, handle)?;
+        drop(policy);
         Ok(default_object)
     }
 
@@ -433,7 +434,8 @@ impl PyLFUCache {
             default_object.clone_ref(py),
             1,
         )?;
-        inner.insert_no_lock(&mut policy, py, handle)?;
+        let _evicted = inner.insert_no_lock(&mut policy, py, handle)?;
+        drop(policy);
         Ok(default_object)
     }
 

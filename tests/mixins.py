@@ -104,6 +104,27 @@ class InitializeMixin(BaseMixin):
 
 
 class InsertAndGetMixin(BaseMixin):
+    def test_evicted_value_may_read_the_cache(self):
+        # the finalizer of an evicted value is Python code; a deadlock here
+        # would never return, so the calls run in a child process
+        if isinstance(self.create_cache(), cachebox.Cache):
+            pytest.skip("Cache doesn't evict")
+
+        name = type(self.create_cache()).__name__
+
+        try:
+            done = subprocess.run(
+                [sys.executable, "-c", EVICTED_VALUE_READING_THE_CACHE, name],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"{name} insert evicting a value never returned")
+
+        assert done.stdout.strip() == "ok", done.stderr
+
     def test_key_eq_may_trigger_the_gc(self):
         # __eq__ runs in the middle of a probe, with the lock held; a deadlock
         # here would keep the GIL, so the call runs in a child process
@@ -272,6 +293,38 @@ class Key:
 
 cache.insert(Key("a"), 1)
 assert cache.get(Key("b")) is None
+print("ok")
+"""
+
+EVICTED_VALUE_READING_THE_CACHE = """
+import sys
+
+import cachebox
+
+name = sys.argv[1]
+cls = getattr(cachebox, name)
+cache = cls(1, global_ttl=60) if name == "TTLCache" else cls(1)
+
+
+class Value:
+    def __del__(self):
+        cache.get("missing")
+
+
+cache.insert("a", Value())
+cache.insert("b", 1)
+cache["c"] = Value()
+cache.setdefault("d", 1)
+cache["e"] = Value()
+cache.setdefault_with("f", lambda: 1)
+cache["g"] = Value()
+cache.update({"g": 1})
+cache["h"] = Value()
+cache.update([("i", Value())])
+cache.update(iter([("j", 1)]))
+cache.update({i: Value() for i in range(200)})
+cache.update([(i, Value()) for i in range(200)])
+cache.update((i, Value()) for i in range(2000))
 print("ok")
 """
 

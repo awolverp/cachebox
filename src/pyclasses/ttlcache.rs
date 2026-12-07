@@ -366,7 +366,8 @@ impl PyTTLCache {
             key,
             default_object.clone_ref(py),
         )?;
-        inner.insert_no_lock(&mut policy, py, handle)?;
+        let _evicted = inner.insert_no_lock(&mut policy, py, handle)?;
+        drop(policy);
         Ok(default_object)
     }
 
@@ -418,7 +419,8 @@ impl PyTTLCache {
             key,
             default_object.clone_ref(py),
         )?;
-        inner.insert_no_lock(&mut policy, py, handle)?;
+        let _evicted = inner.insert_no_lock(&mut policy, py, handle)?;
+        drop(policy);
         Ok(default_object)
     }
 

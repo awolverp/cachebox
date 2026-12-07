@@ -39,14 +39,11 @@ pub trait VacantExt {
     /// policy.
     fn would_exceed(&self, extra_size: usize) -> bool;
 
-    /// Evicts one entry, freeing budget for a subsequent insert or replace.
+    /// Evicts one entry, freeing budget for a subsequent insert or replace, and returns it.
     ///
     /// This method is existing here because after calling [`PolicyExt::entry`], we can't use
     /// policy.
-    ///
-    /// # Errors
-    /// Returns any Python exception raised while dropping the evicted value.
-    fn evict(&mut self) -> pyo3::PyResult<()>;
+    fn evict(&mut self) -> pyo3::PyResult<Self::Handle>;
 
     /// Inserts `handle` into this slot.
     ///

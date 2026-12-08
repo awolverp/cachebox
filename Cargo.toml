@@ -1,6 +1,6 @@
 [package]
 name = "cachebox"
-version = "6.2.11"
+version = "6.2.12"
 edition = "2024"
 rust-version = "1.95"
 description = "The fastest memoizing and caching Python library written in Rust"
@@ -23,7 +23,6 @@ name = "cachebox"
 
 [dependencies]
 allocator-api2 = "0.4.0"
-cfg-if = "1.0.4"
 chrono = "0.4.45"
 fastrand = "2.5.0"
 parking_lot = { version = "0.12.5", default-features = false }

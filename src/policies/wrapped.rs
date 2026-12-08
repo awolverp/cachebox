@@ -99,6 +99,7 @@ const EXTEND_CHUNK: usize = 1024;
 
 /// Built-in containers whose iteration runs no Python code. Exact types only:
 /// a subclass can override `__iter__`.
+#[inline]
 fn iterates_without_python(obj: &alias::BoundObject) -> bool {
     let ptr = obj.as_ptr();
 

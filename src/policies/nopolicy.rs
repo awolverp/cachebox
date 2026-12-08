@@ -69,9 +69,8 @@ impl traits::VacantExt for Vacant<'_> {
     }
 
     #[inline(always)]
-    fn evict(&mut self) -> pyo3::PyResult<()> {
-        self.policy.evict(self.shared)?;
-        Ok(())
+    fn evict(&mut self) -> pyo3::PyResult<Self::Handle> {
+        self.policy.evict(self.shared)
     }
 
     fn insert(self, handle: Self::Handle) {

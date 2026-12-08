@@ -493,7 +493,38 @@ class UpdateMixin(BaseMixin):
             cache.update(_invalid_items())  # type: ignore
 
 
+REPR_OF_A_CACHE_INSIDE_ITSELF = """
+import sys
+
+import cachebox
+
+name = sys.argv[1]
+cls = getattr(cachebox, name)
+cache = cls(10, global_ttl=60) if name == "TTLCache" else cls(10)
+cache.insert("self", cache)
+print(repr(cache))
+"""
+
+
 class IntrospectionMixin(BaseMixin):
+    def test_repr_of_a_cache_inside_itself(self):
+        # repr() of the value is Python code; a deadlock here would never
+        # return, so the call runs in a child process
+        name = type(self.create_cache()).__name__
+
+        try:
+            done = subprocess.run(
+                [sys.executable, "-c", REPR_OF_A_CACHE_INSIDE_ITSELF, name],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"repr() of a {name} inside itself never returned")
+
+        assert done.stdout.strip().endswith("({'self':...})"), done.stderr
+
     def test_len_reflects_insertions(self):
         cache = self.create_cache()
 

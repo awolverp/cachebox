@@ -276,8 +276,18 @@ impl VTTLPolicy {
         &self.heap
     }
 
+    /// Removes expired items and returns a raw iterator over the heap in
+    /// sorted order.
+    ///
+    /// # Safety
+    ///
+    /// The caller must not mutate or drop the policy while the returned
+    /// `RawIter` (or any `Cursor` obtained from it) is in use.
     #[inline]
-    pub fn iter(&mut self, gv: &utils::GenerationVersion) -> lazyheap::RawIter<ExpiringHandle> {
+    pub unsafe fn iter(
+        &mut self,
+        gv: &utils::GenerationVersion,
+    ) -> lazyheap::RawIter<ExpiringHandle> {
         self.expire(gv);
 
         // We don't want to intrupt other iterators with no reason
@@ -286,7 +296,8 @@ impl VTTLPolicy {
             gv.increment();
         }
 
-        self.heap.iter()
+        // SAFETY: the caller upholds the same contract for the heap.
+        unsafe { self.heap.iter() }
     }
 
     pub fn expire(&mut self, gv: &utils::GenerationVersion) {

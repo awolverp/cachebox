@@ -577,7 +577,8 @@ impl PyLFUCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyLFUCacheItems {
             cache: slf.clone().unbind(),
@@ -592,7 +593,8 @@ impl PyLFUCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyLFUCacheValues {
             cache: slf.clone().unbind(),
@@ -607,7 +609,8 @@ impl PyLFUCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyLFUCacheKeys {
             cache: slf.clone().unbind(),
@@ -629,7 +632,8 @@ impl PyLFUCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyLFUCacheItemsWithFrequency {
             cache: slf.clone().unbind(),

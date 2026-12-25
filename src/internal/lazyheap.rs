@@ -407,10 +407,14 @@ impl<T: HeapNode> LazyHeap<T> {
     /// order.
     ///
     /// Sorts the heap first if necessary. The returned [`RawIter`] holds raw
-    /// pointers into the backing buffer; do not mutate or drop the heap while
-    /// it is alive.
+    /// pointers into the backing buffer.
+    ///
+    /// # Safety
+    ///
+    /// The caller must not mutate or drop the heap while the returned
+    /// `RawIter` (or any `Cursor` obtained from it) is in use.
     #[inline]
-    pub fn iter(&mut self) -> RawIter<T> {
+    pub unsafe fn iter(&mut self) -> RawIter<T> {
         self.sort_by();
         RawIter {
             first: utils::RawSliceIter::new(self.data.as_slice()),
@@ -619,7 +623,7 @@ mod tests {
     }
 
     fn labels(heap: &mut LazyHeap<Item>) -> Vec<String> {
-        heap.iter()
+        unsafe { heap.iter() }
             .map(|c| unsafe { c.element() }.label.clone())
             .collect()
     }
@@ -799,8 +803,7 @@ mod tests {
                 _ => {
                     let mut sorted: Vec<_> = live.iter().map(|(c, s)| (key_of(c), *s)).collect();
                     sorted.sort();
-                    let got: Vec<_> = heap
-                        .iter()
+                    let got: Vec<_> = unsafe { heap.iter() }
                         .map(|c| {
                             (
                                 key_of(&c),

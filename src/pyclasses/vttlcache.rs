@@ -536,7 +536,8 @@ impl PyVTTLCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyVTTLCacheItems {
             cache: slf.clone().unbind(),
@@ -551,7 +552,8 @@ impl PyVTTLCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyVTTLCacheValues {
             cache: slf.clone().unbind(),
@@ -566,7 +568,8 @@ impl PyVTTLCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyVTTLCacheKeys {
             cache: slf.clone().unbind(),
@@ -761,7 +764,8 @@ impl PyVTTLCache {
         let mut policy = inner.policy(slf.py());
 
         let gv = inner.shared().generation_version();
-        let iter = policy.iter(gv);
+        // SAFETY: We cannot use lifetimes here, but we're tracking changes using [`GenerationVersion`]
+        let iter = unsafe { policy.iter(gv) };
 
         let result = PyVTTLCacheItemsWithExpire {
             cache: slf.clone().unbind(),
